@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")"
+export PYTHONUTF8=1 PYTHONUNBUFFERED=1
+if [[ $(id -u) == 0 ]]; then
+    echo "请使用普通用户，浏览器需要启用沙箱。" >&2
+    exit 1
+fi
+if [[ ! -x .venv/bin/python ]]; then
+    echo "请先执行 bash install.sh" >&2
+    exit 1
+fi
+python="$PWD/.venv/bin/python"
+case "${1:-}" in
+    login|list|tree|save|use)
+        mkdir -p "$HOME/.local/share/courseshelf"
+        exec 9>"$HOME/.local/share/courseshelf/task.lock"
+        flock -n 9 || { echo "当前账号已有登录或归档任务，请稍后再试。" >&2; exit 1; }
+        ;;
+esac
+case "${1:-}" in
+    login)
+        if [[ -z "${DISPLAY:-}" ]] || ! xdpyinfo >/dev/null 2>&1; then
+            echo "X11 不可用。请在 MobaXterm 启用 X server 及 SSH 的 X11-Forwarding 并重新连接，在 tmux 外登录。" >&2
+            exit 1
+        fi
+        ;;
+    save|list|tree|selftest)
+        unset WAYLAND_DISPLAY
+        exec xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" "$python" main.py "$@"
+        ;;
+esac
+exec "$python" main.py "$@"
