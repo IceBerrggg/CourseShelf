@@ -1,0 +1,144 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1c3438;background:#fff;font:14px/1.55 "Microsoft YaHei UI",sans-serif;scrollbar-gutter:stable}
+body::-webkit-scrollbar,#list::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:#c8d8d5;border-radius:10px}
+header,section,footer{padding:18px 20px}header{padding-bottom:14px;border-bottom:1px solid #e6eceb}section{padding-top:15px;border-bottom:1px solid #e4ecea}
+.row,header,.item{display:flex;align-items:center;gap:9px}.grow,h2{flex:1;min-width:0}
+h1,h2,p{margin:0}h1{font-size:19px;letter-spacing:2px}h2{font-size:14px}p,small{color:#627679;font-size:12px}
+button,input{font:inherit;color:inherit;min-width:0}button{border:1px solid #d9e3e0;background:white;border-radius:7px;padding:8px 10px;cursor:pointer;font-size:13px;white-space:nowrap}
+button:hover{background:#eff7f4;color:#006753;border-color:#80b3a8}button:disabled{opacity:.53;cursor:default}button.text{padding:2px 0;border:0;color:#167663;background:none;font-size:12px}
+button.text:hover{text-decoration:underline}.primary{background:#137565;color:#fff;border:0;font-weight:bold;padding:10px}.primary:hover{color:#fff;background:#0b5c50}
+input:not([type=checkbox]){border:1px solid #d6e0df;background:#fbfcfc;padding:8px 10px;border-radius:7px;width:100%;margin:6px 0 10px}
+input:focus{outline:2px solid #569b8a;outline-offset:-1px}input::placeholder{color:#879899}input[type=checkbox]{accent-color:#137565;width:15px;height:15px;flex-shrink:0}
+#root{direction:rtl;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;unicode-bidi:plaintext;font:12px/1.7 "Segoe UI",sans-serif;color:#647879}
+#path{background:#f1f6f4;padding:8px 11px;border-radius:7px;margin:1px 0 13px;font-size:12px}
+.item{padding:9px 0;border-bottom:1px solid #edf1f1;align-items:flex-start;font-size:13px;overflow-wrap:anywhere}.item:last-child{border:none}
+#list{max-height:215px;overflow:auto}label.item:hover{background:#f4f8f7}.note{margin-top:9px;color:#617473;font-size:12px}
+#tip{position:sticky;top:0;z-index:5;padding:12px 20px;background:#fff0dc;color:#8c461c;cursor:pointer;overflow-wrap:anywhere;font-size:13px}
+#tasks .item.done small{color:#137565}#tasks .item.failed small{color:#a94730}small{display:block;line-height:1.6;margin-top:2px}
+progress{width:100%;height:5px;display:block;accent-color:#167665;margin-top:7px}
+#empty{padding:11px 0 4px}footer{display:flex;justify-content:space-between;padding-top:13px;align-items:center}footer button.text{color:#728487}
+#tag{font-size:12px;color:#287360;background:#e9f5ef;padding:3px 8px;border-radius:5px}
+#count{border-radius:4px;background:#edf3f1;font-size:12px;padding:1px 6px;margin-left:5px;color:#476862}
+#find{padding:13px 20px;background:#f8fbfa}#find .primary{padding:6px 12px;font-size:12px}
+#batch{background:#eef7f2;border-bottom:1px solid #d5e7df;padding:15px 20px}
+#batch h2{font-size:15px;color:#155d50}#batch p{margin:6px 0 10px;color:#476760;overflow-wrap:anywhere}
+#batch .row{gap:7px}#batch button{font-size:12px}#halt{color:#a33523;border-color:#d4afa6}
+#stats{font-size:12px;color:#176856;margin:6px 0}#manual[inert]{opacity:.58}
+[hidden]{display:none!important}
+</style>
+<header>
+<svg width="32" height="32" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#126f61"/><path fill="#acd8bd" d="M7 9h9l3 3h10v14H7z"/><path fill="#f5fbeb" d="M7 14h22v13H7z"/><path fill="#126f61" d="M16 17l6 3.5-6 3.5z"/></svg>
+<h1>课匣</h1><div class="grow"></div><span id="tag">本地归档</span></header>
+<div id="tip" hidden title="点击关闭提示"></div>
+<section id="batch">
+<h2>课程归档</h2>
+<div id="sourceOptions">
+<label>课程目录网址<input id="source" type="url" placeholder="粘贴小鹅通课程目录 HTTPS 网址"></label>
+<input id="label" maxlength="48" placeholder="课程文件夹名称（留空自动生成）" aria-label="课程文件夹名称">
+<label class="row" style="font-size:13px"><input type="checkbox" id="includePlain">也收录未编号的视频和文档</label>
+<button id="outline" style="width:100%;margin-top:8px">按网页顺序建目录（不下载）</button>
+</div>
+<p id="batchmsg">按页面顺序读取全部阶段与章节。切换课程请修改上方网址，点“打开课程”。</p>
+<p id="playlist" style="font-size:13px;color:#126653" hidden></p>
+<label id="recordOption" class="row" style="font-size:13px;margin:8px 0"><input type="checkbox" id="realtime" checked>无法高速下载时，允许备用录制</label>
+<label class="row" id="laneRow" style="margin:8px 0;font-size:13px">视频模式
+<select id="lanes" style="flex:1;padding:6px;color:#14594f;background:white;border:1px solid #b6cec8;border-radius:6px;font:inherit">
+<option value="0" selected>30 fps · 自动并行</option><option value="8">30 fps · 8 路</option><option value="6">30 fps · 6 路</option><option value="4">30 fps · 4 路</option><option value="2">30 fps · 2 路</option><option value="1">30 fps · 单路</option><option value="-1">旧版倍速 · 帧率可变</option>
+</select></label>
+<label hidden class="row" id="speedRow" style="margin:9px 0 13px;font-size:13px">备用录制速度
+<select id="speed" style="flex:1;padding:6px;color:#14594f;background:white;border:1px solid #b6cec8;border-radius:6px;font:inherit">
+<option value="8">8×　极速</option><option value="6">6×　加速</option><option value="4" selected>4×　快速</option><option value="3">3×　平衡</option><option value="2">2×　清晰</option><option value="1">1×　原速</option>
+</select></label>
+<div class="row"><button class="primary grow" id="whole">授权后自动归档整课</button><button class="grow" id="skip" hidden>跳过当前课时</button><button class="grow" id="halt" hidden>停止整课归档</button><button id="return">打开课程</button><button id="report" hidden>查看清单</button></div>
+<button id="fromHere" class="page" style="width:100%;margin-top:8px" title="包含当前课时，按目录继续到最后一节。同目录的重名成品自动跳过。">从当前视频或文档开始归档</button>
+<button class="text" id="mark" hidden>点选课时</button>
+<div id="stats" hidden></div><progress id="meter" hidden></progress>
+</section>
+<section id="manual">
+<div class="row"><h2>课程名称</h2><button class="text page" id="title" title="用网页标题和当前课时替换下方两项">从网页填写</button></div>
+<input id="course" maxlength="48" placeholder="输入或选择最近的课程" list="recent" autocomplete="off"><datalist id="recent"></datalist>
+<div class="row"><h2>章节名称</h2><button class="text" id="reset">清空章节</button></div>
+<input id="chapter" maxlength="45" placeholder="例如  01 基础篇（可选）">
+<div id="path"><div class="row"><b class="grow">保存位置</b><button class="text" id="choose">更改</button><button class="text" id="open">打开文件夹 ↗</button></div><div id="root"></div></div>
+<div class="row"><button class="primary grow page" id="scan">查找本页文件</button><button id="import" title="复制本机已有文件，保留原件">导入本地文件</button></div>
+<div class="row" style="margin-top:8px"><button id="bookmark" class="grow page" title="保存当前网址的快捷方式，部分页面需要重新登录">保存课程入口</button><button id="pdf" class="grow page" title="按网页打印样式导出当前页">网页另存 PDF</button></div>
+<button class="page" id="record" style="width:100%;margin-top:8px;color:#126653">保存当前课时为 MP4</button>
+<p class="note">仅保存获准留存的回放。低帧率源会重复帧。录制时保持窗口可见，遇到卡顿请降低路数。旧版倍速会损失帧率和音质。</p>
+</section>
+<section id="find" hidden>
+<div class="row"><h2 id="found"></h2><button id="all" class="text">全选</button><button id="take" class="primary">保存所选</button><button id="hide" class="text" aria-label="关闭列表">关闭</button></div>
+<div id="list"></div>
+<p class="note" id="help"></p></section>
+<section>
+<div class="row"><h2>本次任务 <span id="count">0</span></h2><button class="text" id="clean">清理已结束</button></div>
+<div id="tasks"></div>
+<p id="empty">还没有任务。文件将按类型自动分到对应文件夹。</p>
+</section>
+<footer><p>课匣 8.0 · Windows</p><button class="text" id="clear">清除浏览数据</button></footer>
+<script>
+const $=id=>document.getElementById(id), send=(action,data={})=>chrome.webview.postMessage({action,...data});
+const create=(tag,txt,cls)=>{let e=document.createElement(tag);e.textContent=txt||'';if(cls)e.className=cls;return e};
+const fields=()=>send("fields",{course:$("course").value,chapter:$("chapter").value});
+for(let id of ["course","chapter"])$(id).oninput=fields;
+for(let id of ["title","scan","import","open","choose","clear","pdf","bookmark","whole","return","report","halt"])$(id).onclick=()=>{ $("tip").hidden=true;send(id) };
+$("lanes").onchange=()=>{$("speedRow").hidden=$("lanes").value!=="-1"};
+for(let id of ["whole","fromHere","outline","return"])$(id).onclick=()=>{ $("tip").hidden=true;send(id,{source:$("source").value.trim(),label:$("label").value.trim(),includePlain:$("includePlain").checked,lanes:Number($('lanes').value),realtime:$("realtime").checked,speed:Number($("speed").value)}) };
+$("source").oninput=()=>{$("label").value=""};
+$("skip").onclick=()=>{ $("skip").disabled=true;send("skip",{id:Number($("skip").dataset.task)}) };
+$("record").onclick=()=>{ $("tip").hidden=true;send("record",{lanes:Number($('lanes').value),realtime:$("realtime").checked,speed:Number($("speed").value)}) };
+$("reset").onclick=()=>{$("chapter").value="";fields();$("chapter").focus()};
+$("mark").onclick=()=>send("mark");
+$("tip").onclick=()=>$("tip").hidden=true;
+$("hide").onclick=()=>$("find").hidden=true;
+function check(){let n=$("list").querySelectorAll(":checked").length;$("take").disabled=!n;$("take").textContent="保存 "+n+" 项";$("all").textContent=n===$("list").children.length?"全不选":"全选"}
+$("all").onclick=()=>{let on=$("all").textContent==="全选";for(let e of $("list").querySelectorAll("input"))e.checked=on;check()};
+$("take").onclick=()=>{
+ if(!$("course").value.trim()){ $("course").focus();showError("请先填写课程名称。");return }
+ send("take",{ids:[...$("list").querySelectorAll(":checked")].map(e=>Number(e.value))});$("find").hidden=true;
+};
+function recent(names){$("recent").replaceChildren(...names.map(n=>new Option(n,n)))}
+function showError(txt){$("tip").textContent=txt;$("tip").hidden=false}
+function count(){let n=$("tasks").children.length;$("count").textContent=n;$("empty").hidden=n>0}
+$("clean").onclick=()=>{for(let e of $("tasks").querySelectorAll(".done,.failed"))e.remove();count()};
+function task(m){
+ const id="task-"+m.id;
+ let row=$(id);
+ if(!row){row=create("div");row.id=id;$("tasks").prepend(row);count()}
+ row.className="item"+(m.done?" done":m.failed?" failed":"");
+ let text=create("div",m.name,"grow");text.append(create("small",m.msg));
+ if(m.progress!=null&&!m.done){let p=create("progress");p.max=100;p.value=m.progress;text.append(p)}
+ row.replaceChildren(text);
+ if(m.stop||m.done){let btn=create("button",m.done?"定位":"取消","text");btn.onclick=()=>send(m.done?"show":"stop",{id:m.id});row.append(btn)}
+}
+chrome.webview.addEventListener("message",({data:m})=>{
+ switch(m.kind){
+ case "course":
+ $("sourceOptions").hidden=m.busy;
+ $("laneRow").hidden=$("recordOption").hidden=m.busy;$("speedRow").hidden=m.busy||$("lanes").value!=="-1";$("halt").textContent="停止任务";$("mark").hidden=!m.canMark||m.marking;
+ $("batchmsg").textContent=m.msg;$("whole").hidden=$("fromHere").hidden=m.busy;$("halt").hidden=!m.busy;
+ $("skip").hidden=$("skip").disabled=!m.canSkip;$("skip").dataset.task=m.task;
+ $("manual").inert=m.busy;$("clear").disabled=m.busy;$("return").hidden=m.busy&&!m.waiting;
+ $("return").textContent=m.waiting?"返回课程":"打开课程";$("report").hidden=!m.folder;
+ $("stats").hidden=!m.busy||m.waiting;$("stats").textContent="课时 "+m.visited+" / "+m.discovered+"　文件 "+m.fileCount+"　跳过 "+m.skipped+"　待检查 "+m.issues;
+ $("meter").hidden=!m.busy||!m.discovered;$("meter").max=m.discovered||1;$("meter").value=m.visited;
+ if(m.busy)$("find").hidden=true;break;
+ case "settings":for(let k of ["course","chapter"])$(k).value=m.state[k]||"";
+ if(!$("source").value){$("source").value=m.source;$("label").value=m.state.label||""}
+ $("root").textContent=$("root").title=m.state.root;recent(m.state.recent);break;
+ case "recent":recent(m.recent);break;
+ case "playlist":$("playlist").textContent=m.msg;$("playlist").hidden=false;break;
+ case "page":$("playlist").hidden=true;for(let btn of document.querySelectorAll(".page"))btn.disabled=!m.active;$("find").hidden=true;$("tip").hidden=true;break;
+ case "task":task(m);break;
+ case "error":showError(m.msg);break;
+ case "found":
+ $("find").hidden=false;$("found").textContent=m.names.length?m.names.length+" 个链接":"未找到文件链接";
+ $("take").hidden=$("all").hidden=!m.names.length;$("list").replaceChildren();
+ m.names.forEach((name,i)=>{let line=create("label","","item"),box=create("input"),desc=create("span",name);box.type="checkbox";box.value=i;box.onchange=check;desc.append(create("small",m.hosts[i]));line.append(box,desc);$("list").append(line)});check();
+ $("help").textContent=m.names.length?"请核对文件名。需要登录验证的链接请改用原网页下载按钮。":"请展开资料区后再查找，或直接点网页的下载按钮。仅支持在线播放时，可保存课程入口。";
+ $("find").scrollIntoView({block:"nearest"});break;
+ }
+});
+send("ready");
+</script></html>

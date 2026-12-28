@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+build/
+Windows/
+Windows-8/
+*.log
+*.mp4
+*.pdf
+*.ppt*
+*.json
+*.url
