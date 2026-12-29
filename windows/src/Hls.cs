@@ -15,16 +15,45 @@ namespace CourseShelf {
     sealed class Vod {
         public readonly List<Uri> parts=new List<Uri>();
         public double seconds;
+        public bool explicitClear;
+        // RFC 8216 §4.3.2.4: NONE permits no other attributes. It never
+        // cancels protection on earlier segments or on other candidates.
+        const string ClearTag="#EXT-X-KEY:METHOD=NONE";
+        static bool CheckDeclarations(string[] lines){
+            bool clear=false;
+            foreach(string line in lines){
+                if(line==ClearTag){clear=true;continue;}
+                bool session=line.StartsWith("#EXT-X-SESSION-KEY",StringComparison.OrdinalIgnoreCase);
+                if(!session&&!line.StartsWith("#EXT-X-KEY",StringComparison.OrdinalIgnoreCase))continue;
+                // Only describe known declarations. Never return URLs or arbitrary tag data.
+                string tag=session?"会话密钥":"分片密钥";
+                string prefix=session?"#EXT-X-SESSION-KEY:METHOD=":"#EXT-X-KEY:METHOD=";
+                foreach(string method in new[]{"AES-128","SAMPLE-AES","SAMPLE-AES-CTR"}){
+                    if(line==prefix+method||line.StartsWith(prefix+method+",",StringComparison.Ordinal))
+                        throw new UnauthorizedAccessException("候选播放列表声明"+tag+"方法 "+method+"，已跳过。");
+                }
+                throw new UnauthorizedAccessException("候选播放列表含"+tag+"标签，无法确认全部分片为明文，已跳过。");
+            }
+            return clear;
+        }
         public static Vod Parse(Uri source,string body){
             var lines=body.TrimStart('\uFEFF').Split('\n').Select(x=>x.Trim()).ToArray();
+            bool clear=CheckDeclarations(lines);
+            var result=ParseMedia(source,lines);
+            if(clear){
+                if(result==null)throw new UnauthorizedAccessException("列表声明 METHOD=NONE，但不是支持的完整点播列表，已跳过。");
+                result.explicitClear=true;
+            }
+            return result;
+        }
+        static Vod ParseMedia(Uri source,string[] lines){
             if(lines.Length<2||lines[0]!="#EXTM3U")return null;
-            if(lines.Any(x=>x.StartsWith("#EXT-X-KEY")||x.StartsWith("#EXT-X-SESSION-KEY")))
-                throw new UnauthorizedAccessException("播放列表带有加密标记，已跳过视频。");
             var vod=new Vod();
             bool pending=false,end=false;
             foreach(string line in lines.Skip(1)){
                 if(line.Length==0)continue;
                 if(end)return null;
+                if(line==ClearTag)continue;
                 if(line=="#EXT-X-ENDLIST"){end=true;continue;}
                 if(line.StartsWith("#EXTINF:")){
                     double length;
@@ -207,11 +236,13 @@ namespace CourseShelf {
             Vod selected=null;
             string method="";
             int standard=0,valid=0;
+            bool sawClearTag=false;
             foreach(var entry in candidates){
                 string body=entry.Value;
                 if(body.TrimStart('\uFEFF').StartsWith("#EXTM3U"))standard++;
                 var list=Vod.Parse(entry.Key,body);
                 if(list==null)continue;
+                sawClearTag|=list.explicitClear;
                 valid++;
                 if(Math.Abs(list.seconds-duration)>Math.Max(1.5,duration*.002))continue;
                 selected=list;method=transports[entry.Key];
@@ -219,7 +250,8 @@ namespace CourseShelf {
             string viaText=String.Join(" / ",transports.Values.Distinct());
             string message=candidates.Count==0?"未发现 M3U8 地址":viaText+" · "+candidates.Count+" 个地址 · "+
                 (standard==0?"未读到标准 M3U8 内容":valid==0?"没有完整的 TS 点播列表":"列表时长不匹配");
-            if(selected!=null)message=method+" · 已匹配 "+selected.parts.Count+" 个视频分片";
+            if(selected!=null)message=method+" · 已匹配 "+selected.parts.Count+" 个视频分片"+(selected.explicitClear?" · METHOD=NONE":"");
+            if(sawClearTag&&selected==null)throw new UnauthorizedAccessException("列表声明 METHOD=NONE，但无法匹配当前课时时长，已跳过。");
             PlaylistStatus(message);
 #if TEST
             Log("Player "+duration+" s, Fetch "+info.items.Count(x=>x.transport=="Fetch")+
@@ -233,15 +265,17 @@ namespace CourseShelf {
             int page=version;
             string actual=Web.DocumentTitle;
             NotifyRun("正在检查当前课时的高速下载方式 · "+title);
-            var list=await FindVod(page,actual);
+            Vod list;
+            try{list=await FindVod(page,actual);}
+            catch(UnauthorizedAccessException e){PlaylistStatus(e.Message);throw;}
             if(dest.lesson==""&&!String.IsNullOrWhiteSpace(playerTitle))title=playerTitle;
             if(File.Exists(dest.Target(dest.VideoName(title))))throw new ExistingFile();
             if(list!=null){
-                saveMethod="HLS 高速下载";
+                saveMethod="HLS 高速下载"+(list.explicitClear?" · METHOD=NONE":"");
                 try{return await SaveVod(dest,title,list,page,actual);}
                 catch(IOException ex){
                     CheckLesson(page,actual);
-                    if(!realTime)throw;
+                    if(!realTime||list.explicitClear)throw;
                     Note("  高速下载未完成，改用回放采集 · "+ex.Message);
                 }
             }

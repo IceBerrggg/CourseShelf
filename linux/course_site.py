@@ -355,7 +355,7 @@ async def save_item(page, row, root, encoder, jobs, allow_record, check=None):
         return src, doc_ext(src), "文档原件"
     info = await prepare(page) if (await view(page))["video"] else {}
     duration = info.get("duration")
-    parts = await playlists(page, duration)
+    parts, explicit_clear = await playlists(page, duration)
     if await original(page, True, src):
         try:
             await encoder.convert(src, out, duration)
@@ -363,13 +363,17 @@ async def save_item(page, row, root, encoder, jobs, allow_record, check=None):
         except Problem as e:
             print("原件未通过校验", e)
     if duration:
-        parts = await playlists(page, duration) or parts
+        latest, declared = await playlists(page, duration)
+        if latest:
+            parts, explicit_clear = latest, declared
     if parts:
         try:
             await download_ts(parts, src)
             await encoder.convert(src, out, duration)
-            return out, ".mp4", "标准 HLS"
+            return out, ".mp4", "标准 HLS · METHOD=NONE" if explicit_clear else "标准 HLS"
         except Problem as e:
+            if explicit_clear:
+                raise
             print("分片未通过校验", e)
     if not allow_record or not info:
         raise Problem("没有可用的高速来源，未录制")

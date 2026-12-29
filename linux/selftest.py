@@ -2,6 +2,7 @@
 import asyncio
 import re
 from types import SimpleNamespace
+from unittest.mock import patch
 import zipfile
 from course_site import ORIGIN, URL, index, open_row, save_item, doc_ext
 PHASES = ("选修课","冲刺课","复试攻略")
@@ -87,12 +88,22 @@ async def run(context, root, encoder):
     require(parse_list(url, data, 20) == [ORIGIN+"/x.ts"], "标准列表")
     require(not parse_list(url, data.replace("x.ts", "https://other.invalid/x.ts"), 20), "跨站列表")
     require(not parse_list(url, data, 60), "时长筛选")
-    try:
-        parse_list(url, data+"\n#EXT-X-KEY:METHOD=AES-128", 20)
-    except Restricted:
-        pass
-    else:
-        raise Problem("自检失败，受限列表未跳过")
+    none = "#EXT-X-KEY:METHOD=NONE"
+    clear = data.replace("#EXTINF",none+"\n#EXTINF")
+    require(parse_list(url, clear, 20)==[ORIGIN+"/x.ts"],"明确声明明文的列表")
+    blocked = ["#EXT-X-KEY:METHOD=AES-128", "#EXT-X-KEY:METHOD=SAMPLE-AES",
+               "#EXT-X-KEY:METHOD=UNKNOWN", "#EXT-X-SESSION-KEY:METHOD=NONE",
+               "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES", none+',URI="not-for-logs"',
+               none+",METHOD=AES-128", "#EXT-X-KEY:", "#EXT-X-KEY:METHOD=none"]
+    for tag in blocked:
+        for playlist in (clear.replace(none,tag+"\n"+none),clear+"\n"+tag):
+            try:
+                parse_list(url,playlist,20)
+            except Restricted as err:
+                require("not-for-logs" not in str(err),"日志泄漏标签参数")
+            else:
+                raise Problem("自检失败，受限列表未跳过")
+    print("HLS 明文声明、混合声明、会话标签和异常属性检查通过")
     ppt = root/"test.pptx"
     with zipfile.ZipFile(ppt, "w") as z:
         for key in ("ppt/presentation.xml", "[Content_Types].xml"):
@@ -111,6 +122,8 @@ async def run(context, root, encoder):
     payload = clip.read_bytes()
     async def route(r):
         u = r.request.url
+        if u == url:
+            return await r.fulfill(body=clear, content_type="application/vnd.apple.mpegurl")
         if u == ORIGIN+"/sample.mp4":
             m = re.match(r"bytes=(\d+)-(\d*)", r.request.headers.get("range", ""))
             headers = {"Accept-Ranges":"bytes"}
@@ -146,6 +159,17 @@ async def run(context, root, encoder):
     require(ext==".pdf", "文档下载")
     print("页面下载按钮与 PDF 检查通过")
     await queue_test(page,rows,root,encoder)
+    item = await open_row(page, rows[0])
+    await item.evaluate("async url => (await fetch(url)).text()", url)
+    await item.wait_for_function("() => window.__courseShelfPlaylists().items.some(x => x.plain)")
+    def fixture_fetch(part):
+        require(part==ORIGIN+"/x.ts","分片地址")
+        return ts.read_bytes()
+    with patch("media.fetch",fixture_fetch):
+        exported, _, how = await save_item(item, rows[0], root, encoder, 1, False)
+    require("METHOD=NONE" in how,"明确声明明文的 HLS 导出")
+    await verify(exported,20)
+    print("明确声明明文的 HLS 导出 MP4 通过")
     item = await open_row(page, rows[0])
     out, _, method = await save_item(item, rows[0], root, encoder, 2, True)
     await verify(out, 20, 600)

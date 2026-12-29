@@ -85,7 +85,10 @@ namespace CourseShelf {
                                 <video width='480' preload='auto' src='/playback.mp4'></video>");
                             if(path=="/manifest"){type="application/octet-stream";bytes=File.ReadAllBytes(At("demo.m3u8"));}
                             if(path=="/other"){type="text/plain";bytes=Encoding.UTF8.GetBytes("not a playlist");}
-                            if(path=="/demo.m3u8"){type="application/vnd.apple.mpegurl";bytes=File.ReadAllBytes(At("demo.m3u8"));}
+                            if(path=="/demo.m3u8"){
+                                type="application/vnd.apple.mpegurl";
+                                bytes=Encoding.UTF8.GetBytes(File.ReadAllText(At("demo.m3u8")).Replace("#EXTM3U","#EXTM3U\n#EXT-X-KEY:METHOD=NONE"));
+                            }
                             if(System.Text.RegularExpressions.Regex.IsMatch(path,@"^/seg\d{3}\.ts$")){
                                 if(path=="/seg000.ts"&&System.Threading.Interlocked.Increment(ref firstPartHits)==1){
                                     byte[] busy=Encoding.ASCII.GetBytes("HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -179,10 +182,22 @@ namespace CourseShelf {
             var uri=new Uri(site+"demo.m3u8");
             var body=File.ReadAllText(At("demo.m3u8"));
             Assert(Vod.Parse(uri,body).parts.Count==16,"VOD playlist with 16 relative segments");
-            bool blocked=false;
-            try{Vod.Parse(uri,body.Replace("#EXTM3U","#EXTM3U\n#EXT-X-KEY:METHOD=TEST"));}
-            catch(UnauthorizedAccessException){blocked=true;}
-            Assert(blocked,"protected playlist skipped");
+            const string none="#EXT-X-KEY:METHOD=NONE";
+            string clear=body.Replace("#EXTM3U","#EXTM3U\n"+none);
+            var plain=Vod.Parse(uri,clear);
+            Assert(plain.explicitClear&&plain.parts.Count==16,"explicit clear VOD accepted");
+            foreach(var tag in new[]{"#EXT-X-KEY:METHOD=AES-128","#EXT-X-KEY:METHOD=SAMPLE-AES",
+                "#EXT-X-SESSION-KEY:METHOD=NONE","#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES",
+                none+",URI=\"not-for-logs\"",none+",METHOD=AES-128","#EXT-X-KEY:METHOD=UNKNOWN",
+                "#EXT-X-KEY:","#EXT-X-KEY:METHOD=none"}){
+                foreach(var playlist in new[]{clear.Replace(none,tag+"\n"+none),clear+"\n"+tag}){
+                    bool blocked=false;
+                    try{Vod.Parse(uri,playlist);}
+                    catch(UnauthorizedAccessException ex){blocked=!ex.Message.Contains("not-for-logs");}
+                    if(!blocked)throw new Exception("protected or ambiguous declaration mishandled");
+                }
+            }
+            Assert(true,"mixed, session and ambiguous declarations blocked without exposing tag parameters");
             Assert(Vod.Parse(uri,body.Replace("#EXT-X-ENDLIST",""))==null&&
                 Vod.Parse(uri,body.Replace("seg000.ts","https://invalid.example/other.ts"))==null&&
                 Vod.Parse(uri,body.Replace("seg000.ts","#EXT-X-BYTERANGE:100\nseg000.ts"))==null,"live, foreign and partial segments rejected");
@@ -199,6 +214,7 @@ namespace CourseShelf {
             await Until(()=>run==null,"fast download ended");
             Log(status.Text+" in "+watch.Elapsed.TotalSeconds+" s for 32 s VOD");
             Assert(fileCount==1&&saved.ContainsKey(sequence)&&saved[sequence].EndsWith("高速测试.mp4")&&parallelParts&&firstPartHits==2,"concurrent, retry, ordered mux, validated tracks with recording disabled");
+            Assert(saveMethod.Contains("METHOD=NONE"),"explicit clear playlist saved as MP4");
             Log(saved[sequence]);
             await ui.ExecuteScriptAsync("$('record').click()");
             await Until(()=>run==null&&skipped==1&&fileCount==0,"same-name HLS skipped");
