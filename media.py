@@ -149,14 +149,34 @@ def fetch(url, path=None, stop=None):
         return data
 
 
+CLEAR_TAG = "#EXT-X-KEY:METHOD=NONE"
+
+
 def parse_list(url, body, duration):
     lines = [x.strip() for x in body.lstrip("\ufeff").splitlines() if x.strip()]
-    if any(x.upper().startswith(("#EXT-X-KEY", "#EXT-X-SESSION-KEY")) for x in lines):
-        raise Restricted("播放列表存在密钥标记，已跳过")
+    # RFC 8216 §4.3.2.4. NONE cannot carry extra attributes, apply to
+    # SESSION-KEY, or undo any protection seen earlier in this playlist.
+    for line in lines:
+        if line == CLEAR_TAG or not line.upper().startswith(("#EXT-X-KEY", "#EXT-X-SESSION-KEY")):
+            continue
+        tag = "会话密钥" if line.upper().startswith("#EXT-X-SESSION-KEY") else "分片密钥"
+        method = re.match(r"^#EXT-X-(?:SESSION-)?KEY:METHOD=(AES-128|SAMPLE-AES|SAMPLE-AES-CTR)(?:,|$)", line)
+        if method:
+            raise Restricted(f"候选播放列表声明{tag}方法 {method[1]}，已跳过")
+        raise Restricted(f"候选播放列表含{tag}标签，无法确认全部分片为明文，已跳过")
+    parts = _parse_media(url, lines, duration)
+    if CLEAR_TAG in lines and not parts:
+        raise Restricted("列表声明 METHOD=NONE，但未匹配完整点播内容或时长，已跳过")
+    return parts
+
+
+def _parse_media(url, lines, duration):
     if not duration or not lines or lines[0] != "#EXTM3U" or "#EXT-X-ENDLIST" not in lines:
         return []
     parts, seconds, pending = [], 0., False
-    for line in lines:
+    for i, line in enumerate(lines):
+        if line=="#EXT-X-ENDLIST" and i!=len(lines)-1:
+            return []
         if line.startswith(("#EXT-X-BYTERANGE", "#EXT-X-MAP", "#EXT-X-STREAM-INF",
                             "#EXT-X-MEDIA:", "#EXT-X-GAP", "#EXT-X-I-FRAMES-ONLY")):
             return []
@@ -184,8 +204,8 @@ async def playlists(page, duration):
             body = await page.evaluate("url => window.__courseShelfPlaylists(url)", item["url"])
             parts = parse_list(item["url"], body, duration)
             if parts:
-                found.append(parts)
-    return found[-1] if found else []
+                found.append((parts, any(line.strip()==CLEAR_TAG for line in body.splitlines())))
+    return found[-1] if found else ([],False)
 
 
 async def download_ts(parts, path):
